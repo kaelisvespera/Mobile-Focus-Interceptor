@@ -1433,16 +1433,21 @@ function createTokenCounterPanelRuntime(panel) {
     var runtimeDestroyed = false;
 
     try {
-        var GROUP_SIZE = 30;            // 每个分组容纳的 code 数量
-        var INITIAL_LIMIT = 10000;      // 首屏渲染上限（超出后等用户点「继续加载」）
-        var LOAD_MORE_STEP = 10000;     // 每次继续加载的分词块数量
+        var GROUP_SIZE = 30;            // 各组的词块与换行分别计数
+        var INITIAL_LIMIT = 10000;      // 首屏任一计数到达上限后，其余内容按原序排队
+        var LOAD_MORE_STEP = 10000;     // 每次继续加载的词块上限和换行上限
         var HEIGHT_MEASURE_DELAY = 60;  // 渲染结束后延迟测量分组高度（毫秒）
 
         var displayEl = null;      // 缓存 #tokenized_chunks_display
         var currentGroup = null;   // 当前正在填充的分组
         var groupCodeCount = 0;    // 当前分组内 code 数量
+        var groupBreakCount = 0;
         var totalCodeCount = 0;    // 本轮渲染已挂载的 code 数量
+        var totalBreakCount = 0;
         var pendingChunks = [];    // 超出上限后暂存的分词记录（继续加载用）
+        var pendingIndex = 0;
+        var pendingCodeCount = 0;
+        var finalizeQueued = false;
         var loadMoreBtn = null;    // 「继续加载」按钮容器
         var loadMoreButtonEl = null; // 当前按钮节点，销毁时移除点击监听
         var loadMoreClickHandler = null;
@@ -1468,17 +1473,22 @@ function createTokenCounterPanelRuntime(panel) {
         /** 本轮渲染若刚被 empty() 清空，则重置计数与暂存 */
         function resetIfFreshRender(disp) {
             if (disp.children.length === 0) {
+                if (loadMoreRaf !== null) cancelAnimationFrame(loadMoreRaf);
+                loadMoreRaf = null;
+                loadingMore = false;
                 totalCodeCount = 0;
+                totalBreakCount = 0;
                 pendingChunks = [];
+                pendingIndex = 0;
+                pendingCodeCount = 0;
                 loadMoreBtn = null;
                 currentGroup = null;
-                groupCodeCount = 0;
             }
         }
 
         /** 创建/复用当前分组（分组自身走原始方法，避免递归；有按钮时插到按钮前） */
         function ensureGroup(disp) {
-            if (currentGroup && currentGroup.isConnected) {
+            if (currentGroup && currentGroup.isConnected && groupCodeCount < GROUP_SIZE && groupBreakCount < GROUP_SIZE) {
                 return currentGroup;
             }
             currentGroup = document.createElement('div');
@@ -1489,15 +1499,13 @@ function createTokenCounterPanelRuntime(panel) {
                 originalAppendChild.call(disp, currentGroup);
             }
             groupCodeCount = 0;
+            groupBreakCount = 0;
             scheduleHeightMeasure(disp);
             return currentGroup;
         }
 
         /** 把一条暂存的分词记录挂到分组（继续加载用） */
         function attachRecord(disp, rec) {
-            if (groupCodeCount >= GROUP_SIZE) {
-                currentGroup = null;
-            }
             var group = ensureGroup(disp);
             if (rec.type === 'code') {
                 var code = document.createElement('code');
@@ -1511,17 +1519,15 @@ function createTokenCounterPanelRuntime(panel) {
                 totalCodeCount++;
             } else {
                 originalAppendChild.call(group, document.createElement('br'));
+                groupBreakCount++;
+                totalBreakCount++;
             }
         }
 
         /** 创建/更新「继续加载」按钮 */
         function updateLoadMoreButton(disp) {
-            var remaining = 0;
-            for (var i = 0; i < pendingChunks.length; i++) {
-                if (pendingChunks[i].type === 'code') {
-                    remaining++;
-                }
-            }
+            var remainingBreaks = pendingChunks.length - pendingIndex - pendingCodeCount;
+            var remaining = pendingCodeCount || remainingBreaks;
 
             if (remaining <= 0) {
                 if (loadMoreBtn && loadMoreBtn.isConnected) {
@@ -1557,7 +1563,12 @@ function createTokenCounterPanelRuntime(panel) {
 
             var step = Math.min(LOAD_MORE_STEP, remaining);
             btn.disabled = false;
-            btn.textContent = '继续加载 ' + step + ' 个分词块（剩余 ' + remaining + ' 个）';
+            if (pendingCodeCount && remainingBreaks >= LOAD_MORE_STEP) {
+                btn.textContent = '继续加载（剩余 ' + pendingCodeCount + ' 个分词块、' + remainingBreaks + ' 个换行）';
+            } else {
+                var unit = pendingCodeCount ? '个分词块' : '个换行';
+                btn.textContent = '继续加载 ' + step + ' ' + unit + '（剩余 ' + remaining + ' 个）';
+            }
         }
 
         /**
@@ -1579,14 +1590,28 @@ function createTokenCounterPanelRuntime(panel) {
             }
 
             var loaded = 0;
+            var loadedBreaks = 0;
+            function canLoadNext() {
+                var next = pendingChunks[pendingIndex];
+                return next && (next.type === 'code' ? loaded < LOAD_MORE_STEP : loadedBreaks < LOAD_MORE_STEP);
+            }
 
             function step() {
+                if (!disp.isConnected || loadMoreBtn?.parentNode !== disp) {
+                    loadingMore = false;
+                    loadMoreRaf = null;
+                    return;
+                }
                 try {
                     var start = performance.now();
-                    while (pendingChunks.length > 0 && loaded < LOAD_MORE_STEP) {
-                        var rec = pendingChunks.shift();
+                    while (canLoadNext()) {
+                        var rec = pendingChunks[pendingIndex];
+                        pendingChunks[pendingIndex++] = null;
                         if (rec.type === 'code') {
+                            pendingCodeCount--;
                             loaded++;
+                        } else {
+                            loadedBreaks++;
                         }
                         attachRecord(disp, rec);
                         // 每帧限时：到点就让出主线程，下一帧继续
@@ -1595,9 +1620,13 @@ function createTokenCounterPanelRuntime(panel) {
                         }
                     }
 
-                    if (pendingChunks.length > 0 && loaded < LOAD_MORE_STEP) {
+                    if (canLoadNext()) {
                         loadMoreRaf = requestAnimationFrame(step);
                     } else {
+                        if (pendingIndex === pendingChunks.length) {
+                            pendingChunks = [];
+                            pendingIndex = 0;
+                        }
                         loadingMore = false;
                         loadMoreRaf = null;
                         updateLoadMoreButton(disp);
@@ -1617,14 +1646,29 @@ function createTokenCounterPanelRuntime(panel) {
         }
 
         /** 渲染任务结束后刷新按钮上的剩余数字（期间文本更新无意义，因为任务未结束不绘制） */
-        function scheduleButtonFinalize(disp) {
-            clearTimeout(btnTimer);
-            btnTimer = setTimeout(function () {
-                btnTimer = null;
-                if (loadMoreBtn && loadMoreBtn.isConnected) {
-                    updateLoadMoreButton(disp);
-                }
-            }, 100);
+        function scheduleButtonFinalize() {
+            if (finalizeQueued) return;
+            finalizeQueued = true;
+            queueMicrotask(function () {
+                finalizeQueued = false;
+                if (!runtimeActive) return;
+                clearTimeout(btnTimer);
+                btnTimer = setTimeout(function () {
+                    btnTimer = null;
+                    if (!loadingMore && loadMoreBtn && loadMoreBtn.isConnected) {
+                        var disp = getDisplay();
+                        // 保留末尾少量换行，无需为最后一行单独点一次。
+                        if (!pendingCodeCount && pendingChunks.length - pendingIndex <= GROUP_SIZE) {
+                            for (; pendingIndex < pendingChunks.length; pendingIndex++) {
+                                attachRecord(disp, pendingChunks[pendingIndex]);
+                            }
+                            pendingChunks = [];
+                            pendingIndex = 0;
+                        }
+                        updateLoadMoreButton(disp);
+                    }
+                }, 100);
+            });
         }
 
         /** 渲染结束后实测分组高度，写入 CSS 变量消除滚动漂移 */
@@ -1662,8 +1706,9 @@ function createTokenCounterPanelRuntime(panel) {
             }
 
             // 首屏上限：超过后暂存记录，显示「继续加载」按钮
-            if (totalCodeCount >= INITIAL_LIMIT) {
+            if (totalCodeCount >= INITIAL_LIMIT || totalBreakCount >= INITIAL_LIMIT) {
                 if (child.tagName === 'CODE') {
+                    pendingCodeCount++;
                     pendingChunks.push({
                         type: 'code',
                         text: child.textContent,
@@ -1673,21 +1718,20 @@ function createTokenCounterPanelRuntime(panel) {
                 } else {
                     pendingChunks.push({ type: 'br' });
                 }
-                if (pendingChunks.length === 1) {
+                if (!loadMoreBtn) {
                     updateLoadMoreButton(disp);
                 }
-                scheduleButtonFinalize(disp);
+                scheduleButtonFinalize();
                 return child; // 保持 appendChild 返回子节点的约定
             }
 
-            // 当前分组已满则换新组
-            if (groupCodeCount >= GROUP_SIZE) {
-                currentGroup = null;
-            }
             var group = ensureGroup(disp);
             if (child.tagName === 'CODE') {
                 groupCodeCount++;
                 totalCodeCount++;
+            } else {
+                groupBreakCount++;
+                totalBreakCount++;
             }
             return originalAppendChild.call(group, child);
         }
@@ -2899,11 +2943,11 @@ function initHotswapCacheOptimization() {
     }
 
     function suppressCurrentOpenRebuild() {
-        if (destroyed || suppressedContainer || panel.classList.contains('openDrawer')) {
+        if (destroyed || suppressedContainer || !cacheReady || panel.classList.contains('openDrawer')) {
             return;
         }
         var signature = buildHotswapSignature();
-        if (signature === null || !cacheReady || signature !== cachedSignature) {
+        if (signature === null || signature !== cachedSignature) {
             return;
         }
 
