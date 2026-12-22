@@ -1,8 +1,8 @@
 // 移动端优化小工具 · akira59851 / kaelisvespera
 // Public loader. Only the authenticated package contains the extension runtime.
-const version = '1.4.1-tt.8';
+const version = '1.4.1-tt.9';
 const salt = 'fWSKiiK50q/kkUlSfi+ZYA==';
-const expectedDigest = '18JsTxv3TPbqA90MBtajOTgOHd/fO25RonQU+I8Y7sY=';
+const expectedDigest = 'ukSfsd1LWdPZLwW1iuyo0CIjh4Oe/Y86w/UnyB8g490=';
 const utf8 = new TextEncoder();
 const packageUrl = new URL('./payload.json', import.meta.url);
 packageUrl.searchParams.set('v', version);
