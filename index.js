@@ -1,8 +1,8 @@
-// 移动端优化小工具 · akira59851 / kaelisvespera
+// Tavern优化工具 · akira59851 / kaelisvespera
 // Public loader. Only the authenticated package contains the extension runtime.
-const version = '1.4.1-tt.9';
+const version = '1.4.1-tt.10';
 const salt = 'fWSKiiK50q/kkUlSfi+ZYA==';
-const expectedDigest = 'ukSfsd1LWdPZLwW1iuyo0CIjh4Oe/Y86w/UnyB8g490=';
+const expectedDigest = '5+K96qBdP/ZibCKV/IKgT+r8u/Yz3oklRAFoayLbl60=';
 const utf8 = new TextEncoder();
 const packageUrl = new URL('./payload.json', import.meta.url);
 packageUrl.searchParams.set('v', version);
@@ -195,7 +195,7 @@ function showGate(loadError = '', expanded = false, notice = '') {
     gate.className = 'wide100p';
     gate.innerHTML = `
         <summary class="inline-drawer-header" style="display:flex;align-items:center;gap:.55em;min-height:44px;cursor:pointer">
-            <strong style="flex:1">移动端优化小工具</strong>
+            <span class="mfi-plugin-name" style="flex:1;font:inherit;font-weight:normal">Tavern优化工具</span>
             <small><i class="fa-solid fa-lock" aria-hidden="true"></i> 待解锁</small>
             <i class="fa-solid fa-angle-down" aria-hidden="true"></i>
         </summary><div></div>`;
@@ -357,7 +357,7 @@ export async function cleanExtensionData() {
         }
     }
     await saveAccess().catch(() => {
-        console.warn('[MobileFocus] 解锁记录清除失败，请检查存储权限。');
+        console.warn('[Tavern优化工具] 解锁记录清除失败，请检查存储权限。');
     });
 }
 
