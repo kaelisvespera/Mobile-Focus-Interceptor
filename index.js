@@ -1,8 +1,8 @@
 // Tavern优化工具 · akira59851 / kaelisvespera
 // Public loader. Only the authenticated package contains the extension runtime.
-const version = '1.4.1-tt.10';
+const version = '1.4.1-tt.11';
 const salt = 'fWSKiiK50q/kkUlSfi+ZYA==';
-const expectedDigest = '5+K96qBdP/ZibCKV/IKgT+r8u/Yz3oklRAFoayLbl60=';
+const expectedDigest = 'PXMhxnlujpZhAm3T34GYDjUpJcmcVIrNC0YruM9D2jw=';
 const utf8 = new TextEncoder();
 const packageUrl = new URL('./payload.json', import.meta.url);
 packageUrl.searchParams.set('v', version);
@@ -153,14 +153,20 @@ function deviceStatus(remembered) {
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `
         <style>
-            :host { display:block; margin-top:.5em }
-            div { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5em;
-                  border-top:1px solid color-mix(in srgb,currentColor 18%,transparent); padding-block:6px }
-            span { font-size:.91em; line-height:1.55; flex:1 1 10em }
-            button { font:inherit; color:inherit; background:none; padding:0 .35em; cursor:pointer;
-                     min-height:46px; border:0; flex:none; text-decoration:underline; text-underline-offset:4px }
+            :host { display:block; text-align:start; line-height:1.65 }
+            [hidden] { display:none!important }
+            button { font:inherit; color:inherit; background:none; padding:.45em; cursor:pointer;
+                     min-height:46px; border:0; border-radius:9px }
+            button:focus-visible { outline:2px solid currentColor }
+            .forget { display:block; width:100%; margin-top:1em; color:var(--mfi-danger); background:color-mix(in srgb,currentColor 8%,transparent) }
+            .choices { display:flex; gap:.65em; margin-top:1em }
+            .choices button { flex:1; background:color-mix(in srgb,currentColor 8%,transparent) }
+            .choices .confirm { background:#a33232; color:white }
         </style>
-        <div><span role="status"></span><button type="button">清除本机记录</button></div>`;
+        <div><span role="status"></span><button type="button" class="forget">清除本机记录</button></div>
+        <section hidden><strong>清除解锁记录？</strong><p></p>
+            <div class="choices"><button type="button" class="cancel">取消</button>
+            <button type="button" class="confirm">确认清除</button></div></section>`;
     const status = root.querySelector('span');
     const button = root.querySelector('button');
     if (!remembered) {
@@ -171,17 +177,36 @@ function deviceStatus(remembered) {
     } else {
         status.textContent = ttStore ? '已存入 TT，解锁记录随「扩展商店」同步。' : '已在本机记住';
         if (ttStore) button.textContent = '清除解锁记录';
-        button.onclick = async () => {
-            button.disabled = true;
+        const prompt = root.querySelector('section');
+        const confirm = root.querySelector('.confirm');
+        const cancel = root.querySelector('.cancel');
+        root.querySelector('p').textContent = ttStore
+            ? '本次仍可使用。同步后，其他设备重载时也要重新输入密码。旧备份仍可解锁。'
+            : '本次仍可使用。下次重载酒馆时需重新输入密码。';
+        const ask = (open, focus = true) => {
+            prompt.hidden = !open;
+            button.parentElement.hidden = open;
+            if (focus) (open ? cancel : button).focus({ preventScroll:true });
+        };
+        button.onclick = () => ask(true);
+        cancel.onclick = () => ask(false);
+        host.addEventListener('mfi-device-close', () => {
+            if (button.isConnected && !confirm.disabled) ask(false, false);
+        });
+        confirm.onclick = async () => {
+            if (confirm.disabled) return;
+            confirm.disabled = cancel.disabled = true;
             try {
                 await saveAccess();
+                ask(false, false);
                 status.textContent = ttStore
                     ? '已清除。重开后需输入密码。其他设备接收此次同步后也会清除，旧备份仍可解锁。'
                     : '已清除。本次仍可使用，重开酒馆后需再次输入密码。';
                 button.remove();
             } catch {
                 status.textContent = '清除失败，请重试。';
-                button.disabled = false;
+                confirm.disabled = cancel.disabled = false;
+                ask(false);
             }
         };
     }
@@ -189,17 +214,28 @@ function deviceStatus(remembered) {
 }
 
 function showGate(loadError = '', expanded = false, notice = '') {
-    const gate = document.createElement('details');
+    const gate = document.createElement('div');
     gate.id = 'mfi-unlock';
-    gate.open = expanded;
-    gate.className = 'wide100p';
+    gate.className = 'inline-drawer wide100p';
     gate.innerHTML = `
-        <summary class="inline-drawer-header" style="display:flex;align-items:center;gap:.55em;min-height:44px;cursor:pointer">
-            <span class="mfi-plugin-name" style="flex:1;font:inherit;font-weight:normal">Tavern优化工具</span>
-            <small><i class="fa-solid fa-lock" aria-hidden="true"></i> 待解锁</small>
-            <i class="fa-solid fa-angle-down" aria-hidden="true"></i>
-        </summary><div></div>`;
-    const root = gate.lastElementChild.attachShadow({ mode: 'open' });
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>Tavern优化工具</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down" tabindex="0" role="button"
+                 aria-label="Tavern优化工具" aria-controls="mfi-unlock-content"></div>
+        </div><div class="inline-drawer-content" id="mfi-unlock-content"><div></div></div>`;
+    const icon = gate.querySelector('.inline-drawer-icon');
+    if (expanded) {
+        icon.className = 'inline-drawer-icon fa-solid fa-circle-chevron-up up';
+        gate.lastElementChild.style.display = 'block';
+    }
+    icon.setAttribute('aria-expanded', String(!!expanded));
+    icon.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.isComposing || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) gate.firstElementChild.click();
+    });
+    const root = gate.lastElementChild.firstElementChild.attachShadow({ mode: 'open' });
     root.innerHTML = `
         <style>
             :host {
@@ -306,10 +342,13 @@ function showGate(loadError = '', expanded = false, notice = '') {
             }
         }
     };
-    gate.addEventListener('toggle', () => {
-        gate.querySelector('.fa-angle-down').style.transform = gate.open ? 'rotate(180deg)' : '';
-        if (!gate.open && input.type === 'text') reveal.click();
-    });
+    const sync = () => {
+        const open = icon.classList.contains('up');
+        icon.setAttribute('aria-expanded', String(open));
+        if (!open && input.type === 'text') reveal.click();
+    };
+    gate.addEventListener('inline-drawer-toggle', sync);
+    if (!window.__TAURITAVERN_HOST__) gate.firstElementChild.addEventListener('click', () => requestAnimationFrame(sync));
     const mount = () => {
         const host = document.getElementById('extensions_settings');
         if (!host) return false;
@@ -342,7 +381,7 @@ async function start(previousGate) {
         }
     }
     previousGate?.remove();
-    showGate(loadError, previousGate?.open, notice);
+    showGate(loadError, !!previousGate?.querySelector('.inline-drawer-icon.up'), notice);
 }
 
 export async function cleanExtensionData() {
